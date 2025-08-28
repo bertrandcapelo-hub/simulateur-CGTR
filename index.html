@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Simulateur d'impact — CGTR</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+</head>
+<body class="bg-gray-50">
+  <div id="cgtr-sim-root"></div>
+  <script>
+  
+(function() {
+  const { useState, useMemo, useEffect } = React;
+
+  const DEFAULTS = {
+    inflation: 1.4,
+    holidaysCount: 2,
+    hoursPerDay: 7.6,
+    monthlyHours: 151.67,
+    majorationPct: 0,
+    medicalIncreasePct: 10,
+    reunionImpactNote: true
+  };
+
+  const clamp = (n, min, max) => Math.min(max, Math.max(min, n || 0));
+  const fmt = (n) => new Intl.NumberFormat('fr-FR', { style:'currency', currency:'EUR', maximumFractionDigits:0 }).format(n || 0);
+  const fmt2 = (n) => new Intl.NumberFormat('fr-FR', { style:'currency', currency:'EUR', maximumFractionDigits:2 }).format(n || 0);
+
+  function Stepper({ step, setStep, steps }) {
+    return React.createElement("div", { className: "flex items-center justify-center gap-2 my-4 flex-wrap" },
+      steps.map((label, idx) => {
+        const s = idx;
+        const active = s === step;
+        return React.createElement("button", {
+          key: label,
+          onClick: () => setStep(s),
+          className: "px-3 py-1.5 rounded-full text-sm border " + (active ? "bg-red-600 text-white border-red-600" : "bg-white text-gray-700 border-gray-300 hover:border-gray-400")
+        }, (s+1) + ". " + label);
+      })
+    );
+  }
+
+  function Card({ children, className }) {
+    return React.createElement("div", { className: "bg-white rounded-2xl shadow-sm border border-gray-200 p-5 " + (className||"") }, children);
+  }
+
+  function SectionTitle({ children }) {
+    return React.createElement("h2", { className: "text-xl font-bold text-gray-900 mb-3" }, children);
+  }
+
+  function App() {
+    const [step, setStep] = useState(0);
+
+    const [status, setStatus] = useState("salarie_prive");
+    const [grossMonthly, setGrossMonthly] = useState(1800);
+    const [applyHolidays, setApplyHolidays] = useState(true);
+    const [majorationPct, setMajorationPct] = useState(DEFAULTS.majorationPct);
+    const [applyFreezeWages, setApplyFreezeWages] = useState(false);
+    const [applyFreezeBenefits, setApplyFreezeBenefits] = useState(true);
+    const [applyDeindexPensions, setApplyDeindexPensions] = useState(false);
+    const [inflationPct, setInflationPct] = useState(DEFAULTS.inflation);
+    const [holidaysCount, setHolidaysCount] = useState(DEFAULTS.holidaysCount);
+    const [hoursPerDay, setHoursPerDay] = useState(DEFAULTS.hoursPerDay);
+
+    const [a_allocFam, setA_allocFam] = useState(0);
+    const [a_apl, setA_apl] = useState(0);
+    const [a_rsa, setA_rsa] = useState(0);
+    const [a_aah, setA_aah] = useState(0);
+    const [a_bourse, setA_bourse] = useState(0);
+
+    const [medicalMonthly, setMedicalMonthly] = useState(0);
+    const [medicalIncreasePct, setMedicalIncreasePct] = useState(DEFAULTS.medicalIncreasePct);
+    const [applyMedical, setApplyMedical] = useState(true);
+
+    useEffect(() => {
+      if (status === "fonctionnaire") {
+        setApplyFreezeWages(true);
+        setApplyDeindexPensions(false);
+      } else if (status === "retraite") {
+        setApplyFreezeWages(false);
+        setApplyDeindexPensions(true);
+      } else {
+        setApplyDeindexPensions(false);
+      }
+    }, [status]);
+
+    const results = useMemo(() => {
+      const hourly = (grossMonthly || 0) / DEFAULTS.monthlyHours;
+
+      let holidaysLoss = 0;
+      if (applyHolidays && (status === "salarie_prive" || status === "fonctionnaire")) {
+        const base = (holidaysCount || 0) * (hoursPerDay || 0) * hourly;
+        holidaysLoss = base * (1 - clamp(majorationPct, 0, 100) / 100);
+      }
+
+      const annualGross = (grossMonthly || 0) * 12;
+      const inflation = clamp(inflationPct, 0, 100) / 100;
+      let wagesLoss = 0;
+      if (applyFreezeWages) wagesLoss = annualGross * inflation;
+
+      let pensionsLoss = 0;
+      if (applyDeindexPensions) pensionsLoss = annualGross * inflation;
+
+      const benefitsMonthly = (a_allocFam||0) + (a_apl||0) + (a_rsa||0) + (a_aah||0) + (a_bourse||0);
+      let benefitsLoss = 0;
+      if (applyFreezeBenefits) benefitsLoss = (benefitsMonthly * 12) * inflation;
+
+      let healthLoss = 0;
+      if (applyMedical) {
+        healthLoss = (medicalMonthly || 0) * 12 * (clamp(medicalIncreasePct, 0, 500) / 100);
+      }
+
+      const total = holidaysLoss + wagesLoss + benefitsLoss + pensionsLoss + healthLoss;
+
+      return {
+        hourly, holidaysLoss, wagesLoss, benefitsLoss, pensionsLoss, healthLoss, total
+      };
+    }, [
+      status, grossMonthly, applyHolidays, holidaysCount, hoursPerDay, majorationPct,
+      applyFreezeWages, applyDeindexPensions, inflationPct,
+      a_allocFam, a_apl, a_rsa, a_aah, a_bourse, applyFreezeBenefits,
+      medicalMonthly, medicalIncreasePct, applyMedical
+    ]);
+
+    const Stat = ({label, value, subtle}) =>
+      React.createElement("div", { className: "flex items-baseline justify-between " + (subtle ? "text-gray-600" : "text-gray-900") },
+        React.createElement("span", { className: "mr-3" }, label),
+        React.createElement("span", { className: "font-semibold " + (value>0 ? "text-red-600" : "") }, value>0 ? "-" + fmt(value) : fmt(0))
+      );
+
+    const Header = () => React.createElement("header", { className: "bg-red-600 text-white" },
+      React.createElement("div", { className: "max-w-5xl mx-auto px-4 py-4 flex items-center justify-between" },
+        React.createElement("div", { className: "flex items-center gap-3" },
+          React.createElement("img", { src: "data:image/jpeg;base64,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", alt: "Logo CGTR", className: "w-10 h-10 object-contain bg-white rounded-md p-1" }),
+          React.createElement("div", { className: "leading-tight" },
+            React.createElement("div", { className: "font-extrabold text-lg" }, "CGTR — La Réunion"),
+            React.createElement("div", { className: "text-xs opacity-90" }, "Simulateur d’impact (version CGTR)")
+          )
+        ),
+        React.createElement("div", null,
+          React.createElement("button", { onClick: () => window.print(), className: "hidden md:inline-block bg-white/10 hover:bg-white/20 text-white px-3 py-2 rounded-lg border border-white/30" }, "Imprimer / PDF")
+        )
+      )
+    );
+
+    return React.createElement("div", null,
+      React.createElement(Header, null),
+      React.createElement("main", { className: "max-w-5xl mx-auto px-4 py-6" },
+        React.createElement("div", { className: "text-center mb-4" },
+          React.createElement("h1", { className: "text-2xl md:text-3xl font-extrabold text-gray-900" }, "Mesurez l’impact sur votre situation"),
+          React.createElement("p", { className: "text-gray-700 mt-1" }, "Renseignez vos informations et obtenez un ", React.createElement("strong", null, "bilan chiffré"), " des mesures (jours fériés, gel, santé…). ", React.createElement("em", null, "Résultats indicatifs."))
+        ),
+
+        React.createElement(Stepper, { step: step, setStep: setStep, steps: ["Situation", "Revenus", "Aides", "Santé", "Bilan"] }),
+
+        step===0 && React.createElement(Card, null,
+          React.createElement(SectionTitle, null, "1) Votre situation"),
+          React.createElement("div", { className: "grid md:grid-cols-2 gap-4" },
+            React.createElement("div", null,
+              React.createElement("label", { className: "block text-sm font-medium text-gray-700 mb-1" }, "Statut"),
+              React.createElement("select", { value: status, onChange: e=>setStatus(e.target.value), className: "w-full border rounded-lg px-3 py-2" },
+                React.createElement("option", { value: "salarie_prive" }, "Salarié·e (secteur privé)"),
+                React.createElement("option", { value: "fonctionnaire" }, "Fonctionnaire / Agent·e public·que"),
+                React.createElement("option", { value: "retraite" }, "Retraité·e"),
+                React.createElement("option", { value: "sans_emploi" }, "Sans emploi / Demandeur·se d’emploi"),
+                React.createElement("option", { value: "etudiant" }, "Étudiant·e / Apprenti·e")
+              )
+            ),
+            React.createElement("div", null,
+              React.createElement("label", { className: "block text-sm font-medium text-gray-700 mb-1" }, "Revenu mensuel brut (€)"),
+              React.createElement("input", { type: "number", min: "0", step: "1", value: grossMonthly, onChange: e=>setGrossMonthly(parseFloat(e.target.value)), className: "w-full border rounded-lg px-3 py-2" }),
+              React.createElement("p", { className: "text-xs text-gray-500 mt-1" }, "Si retraité·e : pension mensuelle brute. Si sans emploi : laissez 0 €.")
+            )
+          ),
+
+          (status==="salarie_prive" || status==="fonctionnaire") && React.createElement("div", { className: "mt-4 grid md:grid-cols-3 gap-4" },
+            React.createElement("div", { className: "md:col-span-2" },
+              React.createElement("label", { className: "flex items-center gap-2 text-sm font-medium text-gray-700" },
+                React.createElement("input", { type: "checkbox", checked: applyHolidays, onChange: e=>setApplyHolidays(e.target.checked) }),
+                "Prise en compte des ", React.createElement("strong", null, "2 jours fériés travaillés")
+              ),
+              React.createElement("div", { className: "grid grid-cols-3 gap-3 mt-2" },
+                React.createElement("div", null,
+                  React.createElement("label", { className: "block text-xs text-gray-600 mb-1" }, "Jours fériés (nb)"),
+                  React.createElement("input", { type: "number", min: "0", value: holidaysCount, onChange: e=>setHolidaysCount(parseFloat(e.target.value)), className: "w-full border rounded-lg px-2 py-1.5" })
+                ),
+                React.createElement("div", null,
+                  React.createElement("label", { className: "block text-xs text-gray-600 mb-1" }, "Heures par jour"),
+                  React.createElement("input", { type: "number", min: "0", step: "0.1", value: hoursPerDay, onChange: e=>setHoursPerDay(parseFloat(e.target.value)), className: "w-full border rounded-lg px-2 py-1.5" })
+                ),
+                React.createElement("div", null,
+                  React.createElement("label", { className: "block text-xs text-gray-600 mb-1" }, "Majoration (%)"),
+                  React.createElement("input", { type: "number", min: "0", max: "100", step: "5", value: majorationPct, onChange: e=>setMajorationPct(parseFloat(e.target.value)), className: "w-full border rounded-lg px-2 py-1.5" })
+                )
+              ),
+              React.createElement("p", { className: "text-xs text-gray-500 mt-1" }, "Perte estimée = valeur du jour - prime de majoration éventuelle.")
+            ),
+            React.createElement(Card, { className: "bg-red-50 border-red-200" },
+              React.createElement("div", { className: "text-xs text-red-800" }, "Estimation jours fériés"),
+              React.createElement("div", { className: "text-lg font-bold text-red-700" }, (results.holidaysLoss>0? "-" + fmt(results.holidaysLoss) : fmt(0)), " ", React.createElement("span", { className: "text-xs font-normal text-red-800" }, "/ an")),
+              React.createElement("div", { className: "text-xs text-red-800 mt-1" }, "Horaire estimé: ", fmt2(results.hourly), " / h")
+            )
+          ),
+
+          React.createElement("div", { className: "mt-4 grid md:grid-cols-2 gap-4" },
+            React.createElement("div", { className: "p-3 bg-gray-50 rounded-lg" },
+              React.createElement("label", { className: "flex items-center gap-2 text-sm font-medium text-gray-700" },
+                React.createElement("input", { type: "checkbox", checked: applyFreezeWages, onChange: e=>setApplyFreezeWages(e.target.checked) }),
+                "Appliquer ", React.createElement("strong", null, "gel des rémunérations")
+              ),
+              React.createElement("label", { className: "flex items-center gap-2 text-sm font-medium text-gray-700 mt-2" },
+                React.createElement("input", { type: "checkbox", checked: applyDeindexPensions, onChange: e=>setApplyDeindexPensions(e.target.checked) }),
+                "Appliquer ", React.createElement("strong", null, "désindexation des pensions")
+              )
+            ),
+            React.createElement("div", null,
+              React.createElement("label", { className: "block text-sm font-medium text-gray-700 mb-1" }, "Inflation (%)"),
+              React.createElement("input", { type: "number", min: "0", step: "0.1", value: inflationPct, onChange: e=>setInflationPct(parseFloat(e.target.value)), className: "w-full border rounded-lg px-3 py-2" }),
+              React.createElement("p", { className: "text-xs text-gray-500 mt-1" }, "Hypothèse pour estimer la perte de pouvoir d’achat.")
+            )
+          ),
+
+          React.createElement("div", { className: "mt-5 flex justify-end" },
+            React.createElement("button", { onClick: () => setStep(1), className: "px-4 py-2 rounded-xl bg-red-600 text-white font-semibold" }, "Étape suivante →")
+          )
+        ),
+
+        step===1 && React.createElement(Card, null,
+          React.createElement(SectionTitle, null, "2) Vos revenus"),
+          React.createElement("div", { className: "grid md:grid-cols-2 gap-4" },
+            React.createElement("div", null,
+              React.createElement("label", { className: "block text-sm font-medium text-gray-700 mb-1" }, "Revenu mensuel brut (€)"),
+              React.createElement("input", { type: "number", min: "0", step: "1", value: grossMonthly, onChange: e=>setGrossMonthly(parseFloat(e.target.value)), className: "w-full border rounded-lg px-3 py-2" }),
+              React.createElement("p", { className: "text-xs text-gray-500 mt-1" }, "Salaire / pension / allocation principale selon votre statut.")
+            )
+          ),
+          React.createElement("div", { className: "mt-5 flex justify-between" },
+            React.createElement("button", { onClick: () => setStep(0), className: "px-4 py-2 rounded-xl bg-gray-100 text-gray-800 font-semibold" }, "← Retour"),
+            React.createElement("button", { onClick: () => setStep(2), className: "px-4 py-2 rounded-xl bg-red-600 text-white font-semibold" }, "Étape suivante →")
+          )
+        ),
+
+        step===2 && React.createElement(Card, null,
+          React.createElement(SectionTitle, null, "3) Vos aides mensuelles"),
+          React.createElement("div", { className: "grid md:grid-cols-3 gap-4" },
+            ["Allocations familiales","APL","RSA","AAH","Bourse"].map((label, idx) => React.createElement("div", { key: idx },
+              React.createElement("label", { className: "block text-sm text-gray-700 mb-1" }, label, " (€)"),
+              React.createElement("input", { type: "number", min: "0",
+                value: [a_allocFam,a_apl,a_rsa,a_aah,a_bourse][idx],
+                onChange: e => [setA_allocFam,setA_apl,setA_rsa,setA_aah,setA_bourse][idx](parseFloat(e.target.value)),
+                className: "w-full border rounded-lg px-3 py-2" })
+            ))
+          ),
+          React.createElement("div", { className: "mt-3 p-3 bg-gray-50 rounded-lg" },
+            React.createElement("label", { className: "flex items-center gap-2 text-sm font-medium text-gray-700" },
+              React.createElement("input", { type: "checkbox", checked: applyFreezeBenefits, onChange: e=>setApplyFreezeBenefits(e.target.checked) }),
+              "Appliquer ", React.createElement("strong", null, "gel des prestations"), " (perte ≈ inflation × total annuel des aides)"
+            )
+          ),
+          React.createElement("div", { className: "mt-5 flex justify-between" },
+            React.createElement("button", { onClick: () => setStep(1), className: "px-4 py-2 rounded-xl bg-gray-100 text-gray-800 font-semibold" }, "← Retour"),
+            React.createElement("button", { onClick: () => setStep(3), className: "px-4 py-2 rounded-xl bg-red-600 text-white font-semibold" }, "Étape suivante →")
+          )
+        ),
+
+        step===3 && React.createElement(Card, null,
+          React.createElement(SectionTitle, null, "4) Santé"),
+          React.createElement("div", { className: "grid md:grid-cols-2 gap-4" },
+            React.createElement("div", null,
+              React.createElement("label", { className: "block text-sm text-gray-700 mb-1" }, "Dépenses mensuelles de santé remboursées (€)"),
+              React.createElement("input", { type: "number", min: "0", value: medicalMonthly, onChange: e=>setMedicalMonthly(parseFloat(e.target.value)), className: "w-full border rounded-lg px-3 py-2" }),
+              React.createElement("p", { className: "text-xs text-gray-500 mt-1" }, "Estimation (consultations, examens, transports, médicaments…).")
+            ),
+            React.createElement("div", null,
+              React.createElement("label", { className: "block text-sm text-gray-700 mb-1" }, "Hausse estimée du reste à charge (%)"),
+              React.createElement("input", { type: "number", min: "0", max: "500", step: "1", value: medicalIncreasePct, onChange: e=>setMedicalIncreasePct(parseFloat(e.target.value)), className: "w-full border rounded-lg px-3 py-2" }),
+              React.createElement("p", { className: "text-xs text-gray-500 mt-1" }, "Ex. doublement des franchises → entrez 100 %.")
+            )
+          ),
+          React.createElement("div", { className: "mt-3 p-3 bg-gray-50 rounded-lg" },
+            React.createElement("label", { className: "flex items-center gap-2 text-sm font-medium text-gray-700" },
+              React.createElement("input", { type: "checkbox", checked: applyMedical, onChange: e=>setApplyMedical(e.target.checked) }),
+              "Inclure la ", React.createElement("strong", null, "hausse du reste à charge santé"), " dans le calcul"
+            )
+          ),
+          React.createElement("div", { className: "mt-5 flex justify-between" },
+            React.createElement("button", { onClick: () => setStep(2), className: "px-4 py-2 rounded-xl bg-gray-100 text-gray-800 font-semibold" }, "← Retour"),
+            React.createElement("button", { onClick: () => setStep(4), className: "px-4 py-2 rounded-xl bg-red-600 text-white font-semibold" }, "Voir le bilan →")
+          )
+        ),
+
+        step===4 && React.createElement("div", { className: "grid lg:grid-cols-3 gap-5" },
+          React.createElement(Card, { className: "lg:col-span-2" },
+            React.createElement(SectionTitle, null, "5) Bilan"),
+            React.createElement("div", { className: "space-y-2" },
+              React.createElement(Stat, { label: "Jours fériés travaillés", value: results.holidaysLoss }),
+              React.createElement(Stat, { label: "Gel des rémunérations", value: results.wagesLoss }),
+              React.createElement(Stat, { label: "Désindexation des pensions", value: results.pensionsLoss }),
+              React.createElement(Stat, { label: "Gel des prestations", value: results.benefitsLoss }),
+              React.createElement(Stat, { label: "Santé : hausse du reste à charge", value: results.healthLoss }),
+              React.createElement("hr", { className: "my-2" }),
+              React.createElement("div", { className: "flex items-baseline justify-between text-gray-900" },
+                React.createElement("span", { className: "text-lg font-bold" }, "Perte estimée totale (an)"),
+                React.createElement("span", { className: "text-2xl font-extrabold text-red-700" }, "-" + fmt(results.total))
+              )
+            ),
+            React.createElement("p", { className: "text-xs text-gray-500 mt-3" }, "Méthode simplifiée : estimations indicatives, à ajuster selon votre situation et conventions de branche.")
+          ),
+          React.createElement(Card, null,
+            React.createElement(SectionTitle, null, "Hypothèses"),
+            React.createElement("div", { className: "text-sm space-y-2" },
+              React.createElement("div", null, "Inflation : ", React.createElement("strong", null, inflationPct), "%"),
+              React.createElement("div", null, "Jours fériés pris en compte : ", React.createElement("strong", null, holidaysCount), " × ", React.createElement("strong", null, hoursPerDay), " h/jour (maj. ", majorationPct, "%)"),
+              React.createElement("div", null, "Heure estimée : ", React.createElement("strong", null, fmt2(results.hourly))),
+              React.createElement("div", null, "Hausse reste à charge santé : ", React.createElement("strong", null, medicalIncreasePct), "%")
+            ),
+            React.createElement("button", { onClick: () => setStep(0), className: "mt-4 w-full bg-gray-100 hover:bg-gray-200 text-gray-900 rounded-xl px-3 py-2 font-semibold" }, "↺ Ajuster les paramètres")
+          )
+        ),
+
+        React.createElement("div", { className: "mt-6" },
+          DEFAULTS.reunionImpactNote && React.createElement(Card, { className: "bg-yellow-50 border-yellow-200" },
+            React.createElement("div", { className: "text-sm" },
+              React.createElement("strong", null, "Pourquoi l’impact peut être plus fort à La Réunion ?"), React.createElement("br", null),
+              "Insularité = ", React.createElement("em", null, "coût de la vie plus élevé"), " (prix, transport, énergie), ", React.createElement("em", null, "revenus médians plus faibles"), " et ", React.createElement("em", null, "recours plus important aux prestations"), " : toute désindexation, gel ou hausse du reste à charge pèsent davantage sur le pouvoir d’achat."
+            )
+          )
+        ),
+
+        React.createElement("p", { className: "text-xs text-gray-500 mt-6" }, "© CGTR — Prototype de simulateur d'impact pour information et mobilisation. Données non collectées. Résultats sans valeur légale.")
+      )
+    );
+  }
+
+  function renderCGTRSimulator(mountId) {
+    ReactDOM.createRoot(document.getElementById(mountId)).render(React.createElement(App));
+  }
+
+  window.renderCGTRSimulator = renderCGTRSimulator;
+})();
+
+  renderCGTRSimulator('cgtr-sim-root');
+  </script>
+</body>
+</html>
